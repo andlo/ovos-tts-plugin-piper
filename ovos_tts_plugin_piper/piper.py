@@ -1,4 +1,5 @@
 import json
+import re
 import wave
 from dataclasses import dataclass
 from enum import Enum
@@ -74,6 +75,14 @@ def audio_float_to_int16(
     return audio_norm
 
 
+class _Phonemes(list):
+    """Phonemes given as such in the text ([[…]]), said as a part of their own."""
+
+
+PHONEMES = re.compile(r"\[\[(.*?)\]\]", re.S)
+PHONEMES_PAUSE = 0.2  # seconds after a [[…]] part
+
+
 @dataclass
 class PiperVoice:
     session: onnxruntime.InferenceSession
@@ -115,6 +124,24 @@ class PiperVoice:
         )
 
     def phonemize(self, text: str, phonemizer_lang: Optional[str] = None) -> List[List[str]]:
+        """Text to phonemes grouped by sentence.
+
+        Phonemes can be written out as piper-tts takes them, [[sːː]]: each
+        [[…]] is its own part, said as written – a sound as itself, where
+        espeak would read "sss" as the letter's name. Text around them is
+        phonemized as usual."""
+        if "[[" in text:
+            out: List[List[str]] = []
+            for i, part in enumerate(PHONEMES.split(text)):
+                if i % 2:
+                    if part.strip():
+                        out.append(_Phonemes(part.strip()))
+                elif re.search(r"\w", part):
+                    out += [p for p in self._phonemize_text(part, phonemizer_lang) if p]
+            return out
+        return self._phonemize_text(text, phonemizer_lang)
+
+    def _phonemize_text(self, text: str, phonemizer_lang: Optional[str] = None) -> List[List[str]]:
         """Text to phonemes grouped by sentence."""
         if self.config.phoneme_type == PhonemeType.ESPEAK:
             phonemizer_lang: str = phonemizer_lang or self.config.espeak_voice
@@ -194,6 +221,7 @@ class PiperVoice:
         num_silence_samples = int(sentence_silence * self.config.sample_rate)
         silence_bytes = bytes(num_silence_samples * 2)
 
+        pause_bytes = bytes(int(PHONEMES_PAUSE * self.config.sample_rate) * 2)
         for phonemes in sentence_phonemes:
             phoneme_ids = self.phonemes_to_ids(phonemes)
             yield self.synthesize_ids_to_raw(
@@ -202,7 +230,7 @@ class PiperVoice:
                 length_scale=length_scale,
                 noise_scale=noise_scale,
                 noise_w=noise_w,
-            ) + silence_bytes
+            ) + (pause_bytes if isinstance(phonemes, _Phonemes) else silence_bytes)
 
     def synthesize_ids_to_raw(
             self,
