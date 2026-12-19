@@ -165,11 +165,16 @@ def find_voice(name: str) -> Tuple[Path, Path]:
     raise VoiceNotFoundError(f"Missing files for voice {name}")
 
 
+# a short name is only unique within its language: "talesyntese-medium" is
+# both da_DK-talesyntese-medium and no_NO-talesyntese-medium
+FULLNAMES: Dict[Tuple[str, str], str] = {}
+
 for voice, data in get_available_voices().items():
     lang = standardize_lang_tag(data["language"]["code"])
     name = voice.replace(data["language"]["code"] + "-", "")
     LANG2VOICES[lang].append(name)
     SHORTNAMES[name] = voice
+    FULLNAMES[(lang, name)] = voice
 
 
 def get_best_lang_code(desired_lang):
@@ -182,7 +187,7 @@ def get_best_lang_code(desired_lang):
 
 def get_lang_voices(lang: str) -> List[Tuple[str, int]]:
     lang = standardize_lang_tag(lang)
-    voices = [(SHORTNAMES[v2], tag_distance(lang, k))
+    voices = [(FULLNAMES.get((k, v2)) or SHORTNAMES.get(v2, v2), tag_distance(lang, k))
               for k, v in LANG2VOICES.items()
               for v2 in v
               if tag_distance(lang, k) < 10]
